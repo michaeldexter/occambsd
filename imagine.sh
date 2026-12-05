@@ -26,7 +26,7 @@
 # IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-# Version v.0.99.20
+# Version v.0.99.21
 
 # imagine.sh - a disk image imager for virtual and hardware machines
 
@@ -167,6 +167,7 @@ f_usage() {
 	echo "-t <target> [ img | /dev/<device> | /path/myimg ] (Default: img)"
 	echo "-T <mirror target> [ img | /dev/<device> ]"
 	echo "-f (FORCE imaging to a device without prompting for confirmation)"
+	echo "-e (Extract image rootfs as a ZFS send stream file)"
 	echo "-B u-boot-<board port/package> (u-Boot emBedded Board acroBatics)"
 	echo "(i.e. rockpro64)"
 	echo "-g <gigabytes> (grow image to gigabytes i.e. 10)"
@@ -206,6 +207,7 @@ arch_string=""
 release_input=$( uname -r | cut -d "-" -f1,2 )
 offline_mode=0
 force=0
+extract_rootfs=0
 custom_image_file=""
 release_type=""
 release_name=""
@@ -303,7 +305,7 @@ md_id=42			# Default for easier cleanup if interrupted
 # USER INPUT AND VARIABLE OVERRIDES #
 #####################################
 
-while getopts O:a:r:ot:T:fB:g:p:cCudmM:IVvnUZ:Ax:i: opts ; do
+while getopts O:a:r:ot:T:feB:g:p:cCudmM:IVvnUZ:Ax:i: opts ; do
 	case $opts in
 	O)
 		work_dir="$OPTARG"
@@ -356,6 +358,12 @@ while getopts O:a:r:ot:T:fB:g:p:cCudmM:IVvnUZ:Ax:i: opts ; do
 	f)
 		# Write to a device without prompting for confirmation
 		force=1
+	;;
+
+	e)
+		# Extract rootfs
+		extract_rootfs=1
+		attachment_required=1
 	;;
 
 	B)
@@ -955,6 +963,17 @@ else
 
 	# Needed for fetch to save the upstream file name
 	cd "${work_dir}/${release_input}"
+
+	# Abort early for rootfs extraction
+if [ -f "${release_image_file}.rootfs" ] && \
+	[ -f ${release_image_file}.rootfs.xz ] \
+	; then
+		echo ; echo "${release_image_file}.rootfs|.xz already exist"
+		echo ; echo "Consider:"
+echo "'cat ${work_dir}/${release_name}/${release_image_file}.rootfs | \\"
+echo "zfs recv zroot/ROOT/$release_input'"
+	exit 0
+	fi
 
 	f_fetch_image "$release_image_file" "$release_image_url"
 
@@ -1965,6 +1984,33 @@ mdconfig -lv | grep -q "md$md_id2" > /dev/null 2>&1 && \
 
 	zpool list $zpool_name
 
+
+# rootfs Extraction
+	if [ "$extract_rootfs" = 1 ] ; then
+		echo ; echo Snapshotting rootfs partition for extraction
+		zfs snap ${zpool_name}/ROOT/default@default || \
+	{ echo "${zpool_name}/ROOT/default@default snapshot failed" ; exit 1 ; }
+		echo ; echo Extracting rootfs partition
+		zfs send ${zpool_name}/ROOT/default@default > \
+		${release_image_file}.rootfs || \
+	{ echo "${release_image_file}.rootfs extraction failed" ; exit 1 ; }
+		ls -lh ${release_image_file}.rootfs
+		echo ; echo "The rootfs file is ${release_image_file}.rootfs"
+
+		# There is a possibility it exists
+		if [ ! -f ${release_image_file}.rootfs.xz ] ; then
+			echo ; echo "Compressing ${release_image_file}.rootfs"
+			xz --keep -v ${release_image_file}.rootfs || \
+	{ echo "${release_image_file}.rootfs compression failed" ; exit 1 ; }
+		fi
+		ls -lh ${release_image_file}.rootfs.xz
+echo ; echo "The compressed rootfs file is ${release_image_file}.rootfs.xz"
+	echo ; echo "Consider:"
+echo "'cat ${work_dir}/${release_name}/${release_image_file}.rootfs | \\"
+echo "zfs recv zroot/ROOT/$release_input'"
+# COULD put an else here to skip reguid etc.
+	fi
+
 	echo ; echo Reguiding $zpool_name
 	zpool reguid $zpool_name || { echo "zpool reguid failed" ; exit 1 ; }
 
@@ -2324,6 +2370,7 @@ if [ "$mount_required" = 1 ] ; then
 		case ${release_name} in
 			#freebsd|custom)
 			freebsd)
+				# continue is invalid?
 				continue
 			;;
 			*)
