@@ -811,7 +811,7 @@ if [ "$sideload" = "1" ] ; then
 	fi 
 
 	# Was failing on host keys
-	cp -rp /etc/ssh/* "${mount_point:?}/etc/ssh/"
+	cp -rp /etc/ssh/ssh_* "${mount_point:?}/etc/ssh/"
 	cp -rp /root/.ssh "${mount_point:?}/root/"
 
 
